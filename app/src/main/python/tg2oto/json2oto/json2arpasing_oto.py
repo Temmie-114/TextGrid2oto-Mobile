@@ -7,7 +7,21 @@ import re
 # ARPAsing 的静音音素除 UTAU 惯用的 R/SP/AP 外，录音清单里普遍写作 sil。
 # 之前只按用户传进来的 ignore 判边界，默认 ignore=R,SP,AP 时 sil 不被识别：
 # 句首那条「- X」生成不出来，句末还会输出「k sil」而不是规范要求的「k -」。
-_BND = ("R", "SP", "AP", "sil", "-")
+_BND = ("r", "sp", "ap", "sil", "-")   # 与 _norm_phone 的输出一致（小写）
+
+# ARPAbet 的习惯写法是大写带重音数字（AH0、K、IH1），而 OpenUtau 的英文
+# ARPAsing 音素器（ArpabetG2p）在输出音素前统一做了 ToLowerInvariant 和
+# RemoveTailDigits，送出来的是 "ah"、"k"、"ih"。而 ClassicSinger 的别名表
+# 是 Dictionary<string, UOto> + TryGetValue，**区分大小写**的精确匹配，
+# 所以 oto 里写 "K AH" 时音素器送来的 "k ah" 一条都命中不了，表现为
+# 「别名生成了但音素器不读」。这里按 OpenUtau 的归一化处理再拼别名。
+_STRESS_RE = re.compile(r"[0-9]+$")
+
+
+def _norm_phone(text):
+    """小写 + 去掉尾部重音数字，与 ArpabetG2p 的归一化一致。"""
+    return _STRESS_RE.sub("", str(text).strip().lower())
+
 
 
 #将json转换为oto
@@ -58,8 +72,10 @@ def json2cvoto(cv_data,sum,ignore):
             key, cont = sorted_phones[i]
             key1, cont2 = sorted_phones[i + 1]
             # -CV规则
-            if (str(cont['text']) in ignore or str(cont['text']) in _BND) and not (str(cont2['text']) in ignore or str(cont2['text']) in _BND):
-                phone_name = '- '+cont2['text']
+            t0 = _norm_phone(cont['text'])
+            t1 = _norm_phone(cont2['text'])
+            if (t0 in ignore or t0 in _BND) and not (t1 in ignore or t1 in _BND):
+                phone_name = '- ' + t1
                 # autio_name=phone_name,left,fixed,right（负值）,Prevoice,cross
                 left = float(cont2['xmin'])*1000/sum[0]
 
@@ -109,16 +125,16 @@ def json2VCVoto(cv_data,CV_V,sum,ignore):
         while i < len(sorted_phones)-1:
             key, cont = sorted_phones[i]
             key1, cont1 = sorted_phones[i + 1]
-            if str(cont['text']) in ignore or str(cont['text']) in _BND:
+            t0 = _norm_phone(cont['text'])
+            t1 = _norm_phone(cont1['text'])
+            if t0 in ignore or t0 in _BND:
                 i+=1
                 continue
-            elif (str(cont1['text']) in ignore or str(cont1['text']) in _BND) and cont['text'] in CV_V:
-                if str(cont1['text']) in _BND:
-                    cont1['text'] = '-'
-                # ARPAsing 的别名就是音素本身拼接，表只用来判断「是不是合法音素」，
-                # 不能再取表里的值：那会把大写音素（AH）悄悄改写成表里的小写（ah），
-                # 与 UST 里写的音素对不上。
-                phone_name = str(cont['text']) + ' ' + str(cont1['text'])
+            elif (t1 in ignore or t1 in _BND) and t0 in CV_V:
+                if t1 in _BND:
+                    t1 = '-'
+                # 别名必须用归一化后的小写音素，理由见文件顶部 _norm_phone 的注释。
+                phone_name = t0 + ' ' + t1
                 # autio_name=phone_name,left,fixed,right（负值）,Prevoice,cross
                 left = float(cont["middle"]) * 1000 + ((float(cont['xmax']) - float(cont['middle'])) * 1000 / sum[0])
                 # 右线占比
@@ -133,13 +149,9 @@ def json2VCVoto(cv_data,CV_V,sum,ignore):
                 i += 1
                 # print(f"{autio_name}.wav={phone_name},{left},{fixed},-{right},{Prevoice},{cross}\n")
                 oto.append(f"{autio_name}.wav={phone_name},{left},{fixed},-{right},{Prevoice},{cross}\n")
-            elif  cont['text'] in CV_V and cont1['text'] in CV_V:
-                if str(cont1['text']) in _BND:
-                    cont1['text'] = '-'
-                # ARPAsing 的别名就是音素本身拼接，表只用来判断「是不是合法音素」，
-                # 不能再取表里的值：那会把大写音素（AH）悄悄改写成表里的小写（ah），
-                # 与 UST 里写的音素对不上。
-                phone_name = str(cont['text']) + ' ' + str(cont1['text'])
+            elif t0 in CV_V and t1 in CV_V:
+                # 别名必须用归一化后的小写音素，理由见文件顶部 _norm_phone 的注释。
+                phone_name = t0 + ' ' + t1
                 # autio_name=phone_name,left,fixed,right（负值）,Prevoice,cross
                 left = float(cont["middle"]) * 1000 + ((float(cont['xmax']) - float(cont['middle'])) * 1000 / sum[0])
                 # 右线占比
@@ -160,7 +172,7 @@ def json2VCVoto(cv_data,CV_V,sum,ignore):
     return oto
 
 def run(presamp_path,word_phone_json,wav_path,cv_sum,vc_sum,vv_sum,ignore):
-    ignore = ignore.split(',')
+    ignore = [_norm_phone(x) for x in ignore.split(',')]
     CV_V = presamp_read(presamp_path)
     CV_V['R']='R'
     print(CV_V)
