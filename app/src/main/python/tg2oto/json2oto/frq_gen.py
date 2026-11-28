@@ -26,7 +26,8 @@ def write_frq(path, f0, amp, hop=HOP):
     amp = np.asarray(amp, dtype=np.float64)
     if f0.shape[0] != amp.shape[0]:
         raise ValueError("f0 与音量帧数不一致")
-    avg = float(np.average(f0)) if f0.size else 0.0
+    # 只对有声帧求平均，与 OpenUtau Frq.Build 的 f0.Where(f => f > 0).Average() 一致
+    avg = float(f0[f0 > 0].mean()) if (f0 > 0).any() else 0.0
     with open(path, "wb") as fw:
         fw.write(b"FREQ0003")
         fw.write(int(hop).to_bytes(4, "little"))
@@ -34,6 +35,35 @@ def write_frq(path, f0, amp, hop=HOP):
         fw.write(SIG)
         fw.write(int(f0.shape[0]).to_bytes(4, "little"))
         fw.write(np.concatenate([[f0], [amp]]).T.astype(np.float64).tobytes())
+
+
+def verify_frq(path, hop=HOP, expect_frames=None):
+    """按 OpenUtau Frq.Load 的读法把刚写出的文件重读一遍。
+
+    返回 None 表示通过，否则返回一句错因。这一步是为了不再靠猜：读方只会
+    在「文件名对、内容不对」时才抛 header 错误，所以写坏的文件必须自己发现
+    并删掉，否则 OpenUtau 打开就是 "FREQ0003 header not found."。
+    """
+    try:
+        with open(path, "rb") as f:
+            data = f.read()
+    except Exception as e:
+        return f"读不回来: {e}"
+    if len(data) < 40:
+        return f"只有 {len(data)} 字节，头都不完整"
+    if data[:8] != b"FREQ0003":
+        return f"魔数是 {data[:8]!r}，不是 FREQ0003"
+    if int.from_bytes(data[8:12], "little") != hop:
+        return f"hop 是 {int.from_bytes(data[8:12], 'little')}，不是 {hop}"
+    n = int.from_bytes(data[36:40], "little")
+    if expect_frames is not None and n != expect_frames:
+        return f"帧数是 {n}，应为 {expect_frames}"
+    if len(data) != 40 + n * 16:
+        return f"字节数 {len(data)} 与 40+{n}*16 = {40 + n * 16} 不符"
+    frames = np.frombuffer(data[40:], dtype="<f8").reshape(-1, 2)
+    if not np.isfinite(frames).all():
+        return "帧数据里有 NaN/Inf"
+    return None
 
 
 def resample_to_hop(f0, src_period_ms, n_samples, hop=HOP, sr=44100):
@@ -120,6 +150,14 @@ def generate_for_dir(wav_dir, model_path, threads=2, log=print, should_stop=None
         x, sr = _read_wav(f)
         if x.size == 0:
             raise ValueError("空音频")
+        # OpenUtau / UTAU 一律按 44100Hz 解释 frq 的帧网格（Frq 里写死
+        # wavSampleRate = 44100）。非 44.1k 的 wav 不重采样的话，帧序号和
+        # 时间对不上，读进去的音高曲线会被整体拉伸或压缩。
+        if sr != 44100:
+            n_out = max(1, int(round(x.size * 44100.0 / sr)))
+            xi = np.interp(np.arange(n_out) * (sr / 44100.0), np.arange(x.size), x)
+            x = xi.astype(np.float32)
+            sr = 44100
         f0, _conf = model.f0(resample(x, sr))
         n = frame_count(x.size, HOP)
         f0r, _ = resample_to_hop(f0, FRAME_MS, x.size, hop=HOP, sr=sr)
@@ -129,9 +167,30 @@ def generate_for_dir(wav_dir, model_path, threads=2, log=print, should_stop=None
         need = n * HOP
         if a.size < need:
             a = np.pad(a, (0, need - a.size))
-        amp = a[:need].reshape(n, HOP).mean(axis=1).astype(np.float64)
-        out = os.path.splitext(f)[0] + ".frq"
+        # 音量按 OpenUtau 的量纲存：sum|samples| * 2^15 / count，即 int16 刻度。
+        # 存成 0..1 的浮点原值会小 32768 倍，任何拿 amp 判断音量的读取方都会当成静音。
+        amp = (a[:need].reshape(n, HOP).mean(axis=1) * 32768.0).astype(np.float64)
+        # 命名：UTAU / OpenUtau 的正式约定是「xxx.wav → xxx_wav.frq」。
+        # OpenUtau 的 VoicebankFiles.GetFrqFile 就是把扩展名的点换成下划线再加
+        # .frq（ext.Replace('.', '_') + ".frq"），它只会去找 _wav.frq，
+        # 只写 xxx.frq 的话 frq 生成了却永远不会被读，表现为「拉了没效果」。
+        # 两份都写：_wav.frq 给 OpenUtau / UTAU，.frq 留给按扩展名替换命名的工具。
+        base, ext = os.path.splitext(f)
+        out = base + ext.replace(".", "_") + ".frq"
+        alt = base + ".frq"
         write_frq(out, f0r[:n], amp, hop=HOP)
+        write_frq(alt, f0r[:n], amp, hop=HOP)
+        # 写完立刻按读方的方式验一遍；不合格就删掉，宁可让 OpenUtau 找不到
+        # 文件（静默跳过），也不要留一个打不开的坏文件天天弹 header 错误。
+        for _p in (out, alt):
+            _why = verify_frq(_p, HOP, n)
+            if _why:
+                for _q in (out, alt):
+                    try:
+                        os.remove(_q)
+                    except OSError:
+                        pass
+                raise RuntimeError(f"frq 自检不通过（已删除）：{_why}")
         return out
 
     done = ok = fail = 0

@@ -117,6 +117,9 @@ class RMVPE:
         else:
             so = ort.SessionOptions()
             so.intra_op_num_threads = max(1, int(threads))
+            # 保持 ALL：NCHWc 布局优化对 ARM 上的卷积是实打实的加速。
+            # 注意：ALL 在低内存 x86 桌面上建 session 会因内存失控段错误
+            # （4G 机器实测崩溃，EXTENDED 可正常建），手机端无此问题。
             so.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
             self.sess = ort.InferenceSession(
                 model_path, so, providers=["CPUExecutionProvider"])
