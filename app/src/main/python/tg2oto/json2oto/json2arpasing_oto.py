@@ -29,6 +29,28 @@ def _norm_phone(text):
 #autio_name=phone_name,left,fixed,right（负值）,Prevoice,cross
 #CV(V),VC(VV)(VR),-CV（-V）
 
+# OpenUtau 的 Worldline 渲染把负 cutoff 读成「offset 之后的长度」：
+#   srcEndMs = -item.cutoff + item.offset   （VoicebankErrorChecker 里也是 Offset - Cutoff）
+# 传统读法则把它当成「从文件末尾往前留的空白」。两种读法都要求
+# offset < end <= 文件长度，而且 end 至少要跨过一帧，否则 SynthSegment 会抛
+# CutOffBeforeOffsetError（界面提示「Oto error: cutoff before offset」）。
+_MIN_KEEP_MS = 30.0
+
+
+def _fix_cutoff(left, right, total_ms):
+    """把 offset / 右侧留白夹进合法区间，避免 cutoff 落到 offset 之前。"""
+    if total_ms and total_ms > 0:
+        left = min(max(left, 0.0), max(0.0, total_ms - _MIN_KEEP_MS - 2.0))
+        hi = max(_MIN_KEEP_MS, total_ms - left - 2.0)
+    else:
+        left = max(left, 0.0)
+        hi = None
+    right = max(right, _MIN_KEEP_MS)
+    if hi is not None:
+        right = min(right, hi)
+    return left, right
+
+
 def presamp_read(presamps_path):
     V = {}
     with open(presamps_path, 'r',encoding='utf-8') as file:
@@ -62,6 +84,10 @@ def json2cvoto(cv_data,sum,ignore):
         autio_name = audio_file[:-4] if str(audio_file).lower().endswith(".wav") else audio_file
         phones = data.get('phones', {})
         long = data.get('long', [])
+        try:
+            total_ms = max(float(p['xmax']) for p in phones.values()) * 1000.0
+        except Exception:
+            total_ms = 0.0
         if not phones:
             continue
 
@@ -90,6 +116,7 @@ def json2cvoto(cv_data,sum,ignore):
                 cross = float(Prevoice)/sum[4]
                 i+=2
                 # print(f"{autio_name}.wav={phone_name},{left},{fixed},-{right},{Prevoice},{cross}\n")
+                left, right = _fix_cutoff(left, right, total_ms)
                 oto.append(f"{autio_name}.wav={phone_name},{left},{fixed},-{right},{Prevoice},{cross}\n")
                 continue
             # #CV规则
@@ -118,6 +145,10 @@ def json2VCVoto(cv_data,CV_V,sum,ignore):
         autio_name = audio_file[:-4] if str(audio_file).lower().endswith(".wav") else audio_file
         phones = data.get('phones', {})
         long = data.get('long', [])
+        try:
+            total_ms = max(float(p['xmax']) for p in phones.values()) * 1000.0
+        except Exception:
+            total_ms = 0.0
         if not phones:
             continue
         sorted_phones = sorted(phones.items(), key=lambda x: int(x[0]))
@@ -148,6 +179,7 @@ def json2VCVoto(cv_data,CV_V,sum,ignore):
                 cross = (float(cont['xmax']) - float(cont['middle'])) * 1000 / sum[4]
                 i += 1
                 # print(f"{autio_name}.wav={phone_name},{left},{fixed},-{right},{Prevoice},{cross}\n")
+                left, right = _fix_cutoff(left, right, total_ms)
                 oto.append(f"{autio_name}.wav={phone_name},{left},{fixed},-{right},{Prevoice},{cross}\n")
             elif t0 in CV_V and t1 in CV_V:
                 # 别名必须用归一化后的小写音素，理由见文件顶部 _norm_phone 的注释。
@@ -164,6 +196,7 @@ def json2VCVoto(cv_data,CV_V,sum,ignore):
                     fixed = Prevoice + (float(cont1['xmax']) - float(cont1['middle'])) * 1000 / sum[1]
                 cross =(float(cont['xmax']) - float(cont['middle'])) *1000 / sum[4]
                 i += 1
+                left, right = _fix_cutoff(left, right, total_ms)
                 oto.append(f"{autio_name}.wav={phone_name},{left},{fixed},-{right},{Prevoice},{cross}\n")
 
             else:

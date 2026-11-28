@@ -13,8 +13,8 @@ android {
         applicationId = "com.tg2oto.mobile"
         minSdk = 26
         targetSdk = 35
-        versionCode = 25
-        versionName = "1.4.2"
+        versionCode = 26
+        versionName = "1.4.3"
 
         ndk {
             abiFilters += listOf("arm64-v8a")
