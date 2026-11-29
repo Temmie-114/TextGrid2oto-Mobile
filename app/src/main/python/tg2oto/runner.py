@@ -17,6 +17,7 @@ import io
 import json
 import os
 import re
+import shutil
 import sys
 import threading
 import time
@@ -123,6 +124,77 @@ class _SinkStream(io.TextIOBase):
         if not line.strip():
             return
         log(line)
+
+
+# ---------------------------------------------------------------------------
+# 音源侧的 presamp.ini
+# ---------------------------------------------------------------------------
+
+def write_presamp_ini(wav_path, presamp_file, mode):
+    """把这次切分实际用的音节表写成音源目录里的 presamp.ini。
+
+    OpenUtau 的 ChineseCVVCPhonemizer（ZH CVVC）只在 SetSinger 里读
+    `<singer>/presamp.ini` 的 [VOWEL] / [CONSONANT]。读不到时：
+
+        string prevVowel = "-";           // 永远是句首
+        if (vowels.TryGetValue(prevLyric, out var vowel)) prevVowel = vowel;
+
+    整个表是空的，于是每个音都落进第一分支 `$"{prevVowel} {lyric}"`
+    （即 "- 音节"）并命中句首条目，VC 一条都不会生成——界面表现就是
+    「衔接音素根本不出现」，而且不报任何错。
+
+    写出的名字直接取产物自身的韵母/声母名（CV_V / CV_C 的值），所以
+    这份 presamp.ini 与 oto 里的别名必然一致，不依赖音源作者原本的叫法。
+    返回写出的路径，跳过时返回 None。
+    """
+    if mode not in ("CVVC", "CVV", "VCV"):
+        return None
+    if not presamp_file or not os.path.exists(presamp_file):
+        return None
+    try:
+        from tg2oto.json2oto import json2oto as _j2o
+        _cv_v, _cv_c, _ = _j2o.presamp_read(presamp_file)
+    except Exception as exc:
+        log(f"[presamp] 读表失败，跳过写 presamp.ini：{exc}")
+        return None
+    if not _cv_v and not _cv_c:
+        return None
+
+    rhyme, onset = {}, {}
+    for _s, _v in _cv_v.items():
+        rhyme.setdefault(_v, []).append(_s)
+    for _s, _c in _cv_c.items():
+        onset.setdefault(_c, []).append(_s)
+
+    lines = ["[VOWEL]"]
+    for _v in sorted(rhyme):
+        lines.append(f"{_v}={_v}={','.join(sorted(set(rhyme[_v])))}=100")
+    if onset:
+        lines.append("[CONSONANT]")
+        for _c in sorted(onset):
+            # OpenUtau 读 [CONSONANT] 要 parts.Length >= 3：
+            # consonant = parts[0]，sounds = parts[1]
+            lines.append(f"{_c}={','.join(sorted(set(onset[_c])))}=1")
+    # 音素器还会去找 [REPLACE] / PRIORITY / ALIAS 三个块，留个空壳省得它
+    # 在 Find 返回 null 时抛 NRE（虽然被 catch 住，但会刷一条 error 日志）。
+    lines.append("[REPLACE]")
+
+    path = os.path.join(wav_path, "presamp.ini")
+    try:
+        if os.path.exists(path):
+            # 音源作者可能自己带了一份，先留底再覆盖，免得直接丢掉原文件。
+            bak = os.path.join(wav_path, "presamp.ini.bak")
+            if not os.path.exists(bak):
+                shutil.copyfile(path, bak)
+                log("[presamp] 原有 presamp.ini 已备份为 presamp.ini.bak")
+        with open(path, "w", encoding="utf-8") as f:
+            f.write("\n".join(lines) + "\n")
+    except Exception as exc:
+        log(f"[presamp] 写入失败：{exc}")
+        return None
+    log(f"[presamp] 已写出 presamp.ini（韵母 {len(rhyme)} / 声母 {len(onset)}），"
+        f"OpenUtau 靠它才能认出衔接音素")
+    return path
 
 
 # ---------------------------------------------------------------------------
@@ -869,6 +941,10 @@ def _job_oto(p):
     written = oto_rw.oto_write(os.path.join(wav_path, "oto.ini"), oto_data, pitch, cover, encoding)
     if not written:
         written = os.path.join(wav_path, "oto.ini")
+    if not p.get("write_presamp", True):
+        log("[presamp] 已关闭 presamp.ini 生成；OpenUtau 里中文 CVVC 将不会有衔接音素")
+    else:
+        write_presamp_ini(wav_path, presamp, mode)
     oto_check.run(written, presamp, pitch, p.get("vcv_mode", mode))
 
 

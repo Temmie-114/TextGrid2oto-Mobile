@@ -66,15 +66,20 @@ fun OtoScreen(vm: AppViewModel) {
     var cvParams by remember { mutableStateOf("1,3,1.5,1,2") }
     var vcParams by remember { mutableStateOf(VC_PARAMS["CVVC"] ?: "3,0,2,1,3") }
     var vvParams by remember { mutableStateOf(VV_PARAMS["CVVC"] ?: "3,3,1.5,1,3") }
-    var cutoffFromEnd by remember { mutableStateOf(false) }
-    // oto 五字段位序：false = OpenUtau 风格（第 3 位负、第 5 位正小值）；
-    // true = UTAU 标准（第 3 位正 overlap、第 5 位负 cutoff）。
-    var utauStyle by remember { mutableStateOf(false) }
-    // 官方公式下句首「- X」的播放区间够不到第一条 VCV 条目，会留空档；
-    // 打开这盏才按非官方推导把它延伸过去。
-    var extendInitialCutoff by remember { mutableStateOf(false) }
-    // 句首辅音常被对齐判给前面的 R/SP 段，offset 落在辅音之后；这里可把 offset 往前探几毫秒收回来
-    var initialPrefetch by remember { mutableStateOf("0") }
+    // 位序规范：一个下拉同时管「第 3/5 位怎么写」和「cutoff 从哪起算」。
+    // 原来这是两个独立开关（cutoff 按文件末尾算 / 输出原版 UTAU 兼容位序），
+    // 都在改同一组字段的正负与含义，撞在一起时用户没法判断哪个在起作用；
+    // 而且前者在 CVVC 下压根不生效。
+    var otoSpec by remember { mutableStateOf(0) }   // 0=ou 1=utau 2=ou_end
+    // 句首衔接：一个下拉管句首「- X」到下一条 VCV 条目之间的空档。
+    // 原来「句首 cutoff 延伸到下一音节」和「首音前探」是两个开关，修的是同一件事。
+    var initialJoin by remember { mutableStateOf(0) }  // 0=off 1=extend 2=prefetch
+    // 句首辅音常被对齐判给前面的 R/SP 段，offset 落在辅音之后；prefetch 时把 offset 往前探几毫秒收回来
+    var initialPrefetch by remember { mutableStateOf("30") }
+    // 生成 oto 时顺带写一份与产物自洽的 presamp.ini。
+    // OpenUtau 的 ZH CVVC 音素器只从音源目录读这张表，缺了就让所有音符退化成
+    // 句首条目「- X」，一条衔接都不生成，而且不报错。
+    var writePresamp by remember { mutableStateOf(true) }
     var cvRepeat by remember { mutableStateOf("1") }
     var vcRepeat by remember { mutableStateOf("1") }
     var ignore by remember { mutableStateOf("") }
@@ -187,33 +192,56 @@ fun OtoScreen(vm: AppViewModel) {
                 Text(L.s("VV 参数（左边界 / 固定 / 右边界 / 预发声 / 交叉）"), fontSize = 11.sp)
                 TextFieldSimple("VV", vvParams, { vvParams = it })
             }
-            SwitchRow(
-                L.s("cutoff 按文件末尾算"),
-                L.s("关：按 UTAU 规范从 offset 起算；开：从音频末尾倒算。") +
-                    L.s("若 OpenUtau 里采样被切成前一个母音（例如 a て 只剩 a），就打开它。"),
-                cutoffFromEnd
-            ) { cutoffFromEnd = it }
-            SwitchRow(
-                L.s("输出原版 UTAU 兼容的位序"),
-                L.s("关（默认）：第 3 位写右边界的负值、第 5 位写交叉正数，OpenUtau 能按自己的一套解析。") +
-                    L.s("开：第 3 位换成正的 overlap、第 5 位换成负的 cutoff，即 UTAU 文档里的标准写法和符号。") +
-                    L.s("在原版 UTAU 里音头或结尾被切坏时打开它；OpenUtau 里用默认即可。") +
-                    L.s("C+V 模式本来就是按 UTAU 标准公式算的，不受此开关影响。"),
-                utauStyle
-            ) { utauStyle = it }
-            SwitchRow(
-                L.s("句首 cutoff 延伸到下一音节"),
-                L.s("默认关，严格按官方公式。打开后句首「- X」的播放区间会接到第一条 VCV 条目，") +
-                    L.s("消除句首 10~170ms 的空档；数值会比官方公式长一截。"),
-                extendInitialCutoff
-            ) { extendInitialCutoff = it }
-            TextFieldSimple(L.s("首音前探 (ms)"), initialPrefetch, { initialPrefetch = it })
+            val specOptions = listOf(
+                L.s("OpenUtau（推荐）"),
+                L.s("原版 UTAU"),
+                L.s("OpenUtau + cutoff 倒算"),
+            )
+            DropdownField(
+                label = L.s("位序规范"),
+                value = specOptions[otoSpec],
+                options = specOptions,
+                onSelect = { s -> otoSpec = specOptions.indexOf(s).coerceAtLeast(0) }
+            )
             Text(
-                L.s("句首条目的 offset 往前挪这么多毫秒，preutterance 同步加等长，音头位置不变。") +
-                    L.s("听上去句首只剩元音、辅音像被切掉时，填 20~50 试试；0 表示按官方公式。"),
+                L.s("同时决定第 3/5 位怎么写、以及 cutoff 从哪起算，原来这是两个开关。") +
+                    L.s("「OpenUtau」：第 3 位写右边界负值、第 5 位写交叉正数，cutoff 从 offset 起算。") +
+                    L.s("「原版 UTAU」：第 3 位换成正的 overlap、第 5 位换成负的 cutoff；") +
+                    L.s("在原版 UTAU 里音头或结尾被切坏时选它。") +
+                    L.s("「OpenUtau + cutoff 倒算」：位序同第一项，但 cutoff 从音频末尾倒算，") +
+                    L.s("OpenUtau 里采样被带出前一个母音（例如 a て 只剩 a）时选它。") +
+                    L.s("注：倒算只在 VCV / CVV 下生效，其它方案会自动退回按 offset 算并打日志。") +
+                    L.s("C+V 模式本来就按 UTAU 标准公式算，不受此项影响。"),
                 fontSize = 11.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
+            val joinOptions = listOf(
+                L.s("按官方公式（无补偿）"),
+                L.s("拉长 cutoff 接到下一音节"),
+                L.s("音头前移若干毫秒"),
+            )
+            DropdownField(
+                label = L.s("句首衔接"),
+                value = joinOptions[initialJoin],
+                options = joinOptions,
+                onSelect = { s -> initialJoin = joinOptions.indexOf(s).coerceAtLeast(0) }
+            )
+            Text(
+                L.s("官方公式下句首「- X」的播放区间常常够不到第一条 VCV 条目，中间留空档，听感像被切开。") +
+                    L.s("「拉长 cutoff」：把句首条目直接接到下一条的起点，消除 10~170ms 空档，") +
+                    L.s("数值会比官方公式长一截。「音头前移」：offset 往前挪几毫秒、preutterance 同步加等长，") +
+                    L.s("音头位置不变，适合句首辅音被对齐判给前面 R/SP 段、只剩元音的情况。"),
+                fontSize = 11.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            if (initialJoin == 2) {
+                TextFieldSimple(L.s("前移量 (ms)"), initialPrefetch, { initialPrefetch = it })
+                Text(
+                    L.s("填 20~50 试试；0 等于按官方公式。"),
+                    fontSize = 11.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 TextFieldSimple(L.s("CV 重复次数"), cvRepeat, { cvRepeat = it })
             }
@@ -225,6 +253,15 @@ fun OtoScreen(vm: AppViewModel) {
 
         SectionCard(L.s("输出")) {
             FileField(L.s("模板 oto.ini（可选）"), template, { template = it }) { tplPicker.launch(arrayOf("*/*")) }
+            SwitchRow(
+                L.s("同时生成 presamp.ini"),
+                L.s("OpenUtau 的中文 CVVC 音素器只从音源目录读这张表。缺了它，") +
+                    L.s("所有音符都会退化成句首条目「- X」，一条衔接音素都不生成，而且不报任何错。") +
+                    L.s("写出的韵母/声母名直接取自本次产物，自动与 oto 别名对齐；") +
+                    L.s("目录里原有 presamp.ini 会先备份成 presamp.ini.bak。") +
+                    L.s("只在 CVVC / CVV 下有意义，其它方案不写。"),
+                writePresamp
+            ) { writePresamp = it }
             DropdownField(
                 label = L.s("编码"),
                 value = encoding,
@@ -252,9 +289,11 @@ fun OtoScreen(vm: AppViewModel) {
                         put("mode", mode)
                         put("cv_params", cvParams)
                         put("vc_params", vcParams)
-                        put("cutoff_from_end", cutoffFromEnd)
-                        put("extend_initial_cutoff", extendInitialCutoff)
-                        put("initial_offset_prefetch", initialPrefetch.toDoubleOrNull() ?: 0.0)
+                        put("cutoff_from_end", otoSpec == 2)
+                        put("extend_initial_cutoff", initialJoin == 1)
+                        put("initial_offset_prefetch",
+                            if (initialJoin == 2) (initialPrefetch.toDoubleOrNull() ?: 0.0) else 0.0)
+                        put("write_presamp", writePresamp)
                         put("vv_params", vvParams)
                         put("cv_repeat", cvRepeat.toIntOrNull() ?: 1)
                         put("vc_repeat", vcRepeat.toIntOrNull() ?: 1)
@@ -262,7 +301,7 @@ fun OtoScreen(vm: AppViewModel) {
                         put("template", template.trim())
                         put("encoding", encoding)
                         put("cover", cover)
-                        put("oto_style", if (utauStyle) "utau" else "ou")
+                        put("oto_style", if (otoSpec == 1) "utau" else "ou")
                         put("pitch", pitch)
                     },
                     L.s("生成 oto.ini")
