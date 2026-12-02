@@ -1,0 +1,44 @@
+name: Tg2otoMobile
+options:
+  bundleIdPrefix: com.tg2oto
+  deploymentTarget:
+    iOS: "18.0"
+  createIntermediateGroups: true
+
+packages:
+  Tg2otoCore:
+    path: ..
+
+targets:
+  Tg2otoMobile:
+    type: application
+    platform: iOS
+    deploymentTarget: "18.0"
+    sources:
+      - path: Tg2otoMobile
+      - path: Resources/presamp
+        type: folder
+        buildPhase: resources
+    dependencies:
+      - package: Tg2otoCore
+        product: Tg2otoCore
+    info:
+      path: Tg2otoMobile/Info.plist
+      properties:
+        CFBundleDisplayName: TextGrid2oto
+        CFBundleShortVersionString: "1.4.4"
+        CFBundleVersion: "1"
+        UILaunchScreen: {}
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+        LSSupportsOpeningDocumentsInPlace: true
+        UIFileSharingEnabled: true
+        NSPhotoLibraryAddUsageDescription: 保存生成结果时可能用到
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.tg2oto.mobile
+        MARKETING_VERSION: "1.4.4"
+        CURRENT_PROJECT_VERSION: "1"
+        SWIFT_VERSION: "5.9"
+        TARGETED_DEVICE_FAMILY: "1,2"
+        ENABLE_USER_SCRIPT_SANDBOXING: NO

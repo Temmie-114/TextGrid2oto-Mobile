@@ -1,0 +1,463 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<meta name="theme-color" content="#07080d">
+<title>TextGrid2oto · 液态玻璃界面预览</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>◐</text></svg>">
+<link rel="stylesheet" href="https://miaoda.feishu.cn/fonts/css2?family=Inter:wght@300;400;500;600;700&display=swap">
+<style>
+  :root{
+    --ink: #f2f4f8;
+    --ink-dim: rgba(242,244,248,.62);
+    --ink-faint: rgba(242,244,248,.38);
+    --cyan: #6ee7f0;
+    --glass-bg: linear-gradient(160deg, rgba(255,255,255,.115), rgba(255,255,255,.035) 46%, rgba(255,255,255,.07));
+    --glass-edge: rgba(255,255,255,.16);
+    --radius: 26px;
+    --safe-b: env(safe-area-inset-bottom, 0px);
+  }
+  *{ box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  html,body{ margin:0; padding:0; }
+  body{
+    min-height:100dvh;
+    background:#07080d;
+    color:var(--ink);
+    font-family:"Inter","PingFang SC","Hiragino Sans GB","Microsoft YaHei",system-ui,sans-serif;
+    -webkit-font-smoothing:antialiased;
+    overflow-x:hidden;
+  }
+
+  /* ===== 背景：漂移色雾，玻璃有东西可折射 ===== */
+  .aurora{ position:fixed; inset:0; z-index:0; overflow:hidden; pointer-events:none; }
+  .aurora span{
+    position:absolute; border-radius:50%;
+    filter:blur(64px);
+    will-change:transform;
+  }
+  .a1{ width:88vw; height:88vw; left:-30vw; top:-24vh;
+       background:radial-gradient(circle,#5b6cf5 0%,rgba(91,108,245,0) 68%);
+       opacity:.62; animation:drift1 26s ease-in-out infinite alternate; }
+  .a2{ width:74vw; height:74vw; right:-26vw; top:8vh;
+       background:radial-gradient(circle,#f45f8a 0%,rgba(244,95,138,0) 68%);
+       opacity:.5; animation:drift2 32s ease-in-out infinite alternate; }
+  .a3{ width:66vw; height:66vw; left:-8vw; bottom:-10vh;
+       background:radial-gradient(circle,#2fe0c8 0%,rgba(47,224,200,0) 68%);
+       opacity:.42; animation:drift3 29s ease-in-out infinite alternate; }
+  @keyframes drift1{ to{ transform:translate(16vw,10vh) scale(1.14); } }
+  @keyframes drift2{ to{ transform:translate(-14vw,14vh) scale(1.08); } }
+  @keyframes drift3{ to{ transform:translate(12vw,-12vh) scale(1.18); } }
+  @media (prefers-reduced-motion: reduce){
+    .aurora span{ animation:none !important; }
+  }
+
+  /* ===== 玻璃材质 ===== */
+  .glass{
+    position:relative;
+    background:var(--glass-bg);
+    -webkit-backdrop-filter:blur(26px) saturate(180%);
+    backdrop-filter:blur(26px) saturate(180%);
+    border-radius:var(--radius);
+    border:1px solid var(--glass-edge);
+    box-shadow:
+      inset 0 1px 0 rgba(255,255,255,.42),
+      inset 0 -1px 0 rgba(255,255,255,.07),
+      inset 1px 0 0 rgba(255,255,255,.10),
+      0 14px 38px rgba(0,0,0,.34);
+    overflow:hidden;
+  }
+  /* 顶缘折射亮线 */
+  .glass::after{
+    content:"";
+    position:absolute; left:10%; right:10%; top:0; height:1px;
+    background:linear-gradient(90deg,transparent,rgba(255,255,255,.7),transparent);
+    opacity:.85; pointer-events:none;
+  }
+  /* 斜向扫光，模拟厚玻璃体积感 */
+  .glass::before{
+    content:"";
+    position:absolute; inset:0;
+    background:linear-gradient(115deg,rgba(255,255,255,.10) 0%,rgba(255,255,255,0) 34%,rgba(255,255,255,0) 66%,rgba(255,255,255,.055) 100%);
+    pointer-events:none;
+  }
+
+  /* ===== 布局 ===== */
+  .wrap{ position:relative; z-index:1; padding:calc(14px + env(safe-area-inset-top,0px)) 16px calc(122px + var(--safe-b)); }
+
+  header.top{
+    position:sticky; top:0; z-index:5;
+    margin:0 -16px 14px; padding:10px 16px 12px;
+    background:linear-gradient(180deg,rgba(7,8,13,.86),rgba(7,8,13,.42) 72%,rgba(7,8,13,0));
+    -webkit-backdrop-filter:blur(12px); backdrop-filter:blur(12px);
+  }
+  .top-row{ display:flex; align-items:baseline; justify-content:space-between; gap:12px; }
+  h1{
+    margin:0; font-size:25px; font-weight:700; letter-spacing:-.4px;
+    background:linear-gradient(180deg,#fff,#c9d2e4);
+    -webkit-background-clip:text; background-clip:text; color:transparent;
+  }
+  .sub{ margin:3px 0 0; font-size:11.5px; color:var(--ink-faint); letter-spacing:.1px; }
+  .ver{
+    font-size:11px; font-weight:600; font-variant-numeric:tabular-nums;
+    padding:5px 10px; border-radius:999px; color:var(--ink-dim);
+    background:rgba(255,255,255,.075); border:1px solid rgba(255,255,255,.10);
+  }
+
+  .card{ padding:16px 16px 15px; margin-bottom:12px; }
+  .card-h{ display:flex; align-items:center; gap:7px; margin-bottom:12px; }
+  .card-h .ic{ width:15px; height:15px; opacity:.72; }
+  .card-h h2{ margin:0; font-size:13.5px; font-weight:600; letter-spacing:.1px; }
+
+  /* 目录选择 */
+  .picker{
+    display:flex; align-items:center; justify-content:space-between; gap:10px;
+    padding:12px 14px; border-radius:15px;
+    background:rgba(255,255,255,.055);
+    border:1px solid rgba(255,255,255,.075);
+    font-size:12.5px; color:var(--ink-faint);
+    transition:background .18s ease, transform .18s ease;
+  }
+  .picker:active{ transform:scale(.985); background:rgba(255,255,255,.09); }
+  .picker.has{ color:var(--ink); }
+  .picker .chev{ font-size:11px; opacity:.45; }
+  .picker .name{ overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+
+  /* 分段控件 */
+  .seg{
+    display:flex; gap:3px; padding:3px; border-radius:999px;
+    background:rgba(255,255,255,.055);
+    border:1px solid rgba(255,255,255,.075);
+  }
+  .seg button{
+    flex:1; border:0; cursor:pointer; font:inherit;
+    font-size:12px; font-weight:500; color:var(--ink-faint);
+    padding:8px 4px; border-radius:999px; background:transparent;
+    transition:color .18s ease;
+  }
+  .seg button.on{
+    color:#0b0d12; font-weight:600;
+    background:linear-gradient(180deg,#ffffff,#dfe6f2);
+    box-shadow:0 2px 8px rgba(0,0,0,.28), inset 0 1px 0 rgba(255,255,255,.9);
+  }
+
+  /* 参数行 */
+  .field{ margin-bottom:9px; }
+  .field:last-child{ margin-bottom:0; }
+  .field-h{ display:flex; align-items:baseline; justify-content:space-between; margin-bottom:5px; }
+  .field-h span:first-child{ font-size:11.5px; font-weight:500; color:var(--ink-dim); }
+  .field-h span:last-child{ font-size:10px; color:var(--ink-faint); }
+  .field input{
+    width:100%; font:inherit; font-size:12.5px;
+    font-family:ui-monospace,"SF Mono",Menlo,monospace;
+    color:var(--ink); padding:9px 12px; border-radius:12px;
+    background:rgba(255,255,255,.05);
+    border:1px solid rgba(255,255,255,.075);
+    outline:none;
+    transition:border-color .18s ease, background .18s ease;
+  }
+  .field input:focus{ border-color:rgba(110,231,240,.55); background:rgba(255,255,255,.08); }
+
+  /* 开关 */
+  .sw-row{ display:flex; align-items:flex-start; justify-content:space-between; gap:14px; padding:2px 0; }
+  .sw-txt strong{ display:block; font-size:12.5px; font-weight:600; margin-bottom:4px; }
+  .sw-txt p{ margin:0; font-size:10.5px; line-height:1.55; color:var(--ink-faint); }
+  .sw{
+    flex:0 0 auto; width:48px; height:28px; border-radius:999px; border:0;
+    background:rgba(255,255,255,.13); position:relative; cursor:pointer;
+    transition:background .22s ease;
+  }
+  .sw i{
+    position:absolute; top:3px; left:3px; width:22px; height:22px; border-radius:50%;
+    background:linear-gradient(180deg,#fff,#d8dee9);
+    box-shadow:0 2px 5px rgba(0,0,0,.35);
+    transition:transform .22s cubic-bezier(.34,1.4,.64,1);
+  }
+  .sw.on{ background:linear-gradient(180deg,#7ff0f8,#37c8d6); }
+  .sw.on i{ transform:translateX(20px); }
+
+  .hint{ margin:9px 0 0; font-size:10.5px; line-height:1.6; color:var(--ink-faint); }
+
+  /* 主按钮 */
+  .run{
+    width:100%; border:0; cursor:pointer; font:inherit;
+    display:flex; align-items:center; justify-content:center; gap:8px;
+    padding:16px; border-radius:999px;
+    font-size:15px; font-weight:700; color:#0a0c11;
+    background:linear-gradient(180deg,#ffffff,#dbe2ee);
+    box-shadow:0 10px 26px rgba(180,210,255,.22), inset 0 1px 0 #fff;
+    transition:transform .16s ease, box-shadow .16s ease;
+  }
+  .run:active{ transform:scale(.975); box-shadow:0 5px 14px rgba(180,210,255,.18); }
+  .run.busy{ color:var(--ink); background:rgba(255,255,255,.10); box-shadow:none; }
+  .spinner{
+    width:13px; height:13px; border-radius:50%;
+    border:2px solid rgba(110,231,240,.25); border-top-color:var(--cyan);
+    animation:spin .8s linear infinite;
+  }
+  @keyframes spin{ to{ transform:rotate(360deg); } }
+
+  /* 日志 */
+  .log{ margin-top:11px; padding-top:11px; border-top:1px solid rgba(255,255,255,.075); display:none; }
+  .log.show{ display:block; }
+  .log p{
+    margin:0 0 3px; font-size:10.5px; line-height:1.6; color:var(--ink-dim);
+    font-family:ui-monospace,"SF Mono",Menlo,monospace; word-break:break-all;
+  }
+  .log p.ok{ color:#7df0c9; }
+
+  /* 底部 Tab */
+  .tabbar{
+    position:fixed; left:16px; right:16px; bottom:calc(10px + var(--safe-b)); z-index:20;
+    display:flex; padding:6px 8px; border-radius:30px;
+  }
+  .tabbar button{
+    flex:1; border:0; background:transparent; cursor:pointer; font:inherit;
+    display:flex; flex-direction:column; align-items:center; gap:3px;
+    padding:7px 0 6px; color:var(--ink-faint);
+    transition:color .2s ease;
+  }
+  .tabbar button.on{ color:var(--cyan); }
+  .tabbar svg{ width:19px; height:19px; stroke-width:1.8; }
+  .tabbar span{ font-size:9.5px; font-weight:500; letter-spacing:.2px; }
+
+  /* 视图切换 */
+  .view{ display:none; }
+  .view.on{ display:block; animation:fade .28s ease; }
+  @keyframes fade{ from{ opacity:0; transform:translateY(6px); } to{ opacity:1; transform:none; } }
+
+  .empty{
+    padding:52px 26px; text-align:center; color:var(--ink-faint);
+  }
+  .empty strong{ display:block; font-size:15px; color:var(--ink-dim); margin-bottom:8px; }
+  .empty p{ margin:0; font-size:11.5px; line-height:1.7; }
+</style>
+</head>
+<body>
+
+<div class="aurora">
+  <span class="a1"></span><span class="a2"></span><span class="a3"></span>
+</div>
+
+<div class="wrap">
+  <header class="top">
+    <div class="top-row">
+      <div>
+        <h1>TextGrid → oto</h1>
+        <p class="sub">在设备上直接生成音源配置文件</p>
+      </div>
+      <span class="ver">1.4.4</span>
+    </div>
+  </header>
+
+  <!-- ===== 视图：OTO ===== -->
+  <section class="view on" id="view-oto">
+    <div class="glass card">
+      <div class="card-h">
+        <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
+        <h2>音源目录</h2>
+      </div>
+      <div class="picker" id="picker">
+        <span class="name" id="pickerName">选择包含 wav 与 json/ 的文件夹</span>
+        <span class="chev">›</span>
+      </div>
+      <p class="hint">需要目录里有 <code>wav</code> 与 <code>json/word_phone.json</code>。也可以只放 oto 模板和 TextGrid，由内置管线生成。</p>
+    </div>
+
+    <div class="glass card">
+      <div class="card-h">
+        <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="3" width="7" height="7" rx="2"/><rect x="14" y="3" width="7" height="7" rx="2"/><rect x="3" y="14" width="7" height="7" rx="2"/><rect x="14" y="14" width="7" height="7" rx="2"/></svg>
+        <h2>录音方案</h2>
+      </div>
+      <div class="seg" id="segMode">
+        <button class="on">CV</button>
+        <button>CVVC</button>
+        <button>VCV</button>
+        <button>CVV</button>
+      </div>
+      <p class="hint">哈鲁鲁式中文 CVVC 请选 CVVC 并配对应的 presamp 表；选错表会让别名整体对不上。</p>
+    </div>
+
+    <div class="glass card">
+      <div class="card-h">
+        <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.9.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.9 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.9l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.9.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.9-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.9V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>
+        <h2>参数</h2>
+      </div>
+      <div class="field">
+        <div class="field-h"><span>CV</span><span>左 / 固定 / 右 / 预发声 / 交叉</span></div>
+        <input value="1,3,1.5,1,2" spellcheck="false">
+      </div>
+      <div class="field">
+        <div class="field-h"><span>VC</span><span>左 / 固定 / 右 / 预发声 / 交叉</span></div>
+        <input value="3,0,2,1,2" spellcheck="false">
+      </div>
+      <div class="field">
+        <div class="field-h"><span>VV</span><span>左 / 固定 / 右 / 预发声 / 交叉</span></div>
+        <input value="3,3,1.5,1,3" spellcheck="false">
+      </div>
+      <div class="field">
+        <div class="field-h"><span>忽略音素</span><span>逗号分隔</span></div>
+        <input value="R,SP,AP" spellcheck="false">
+      </div>
+    </div>
+
+    <div class="glass card">
+      <div class="card-h">
+        <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="M7 10l5 5 5-5"/><path d="M12 15V3"/></svg>
+        <h2>输出</h2>
+      </div>
+
+      <div class="field-h" style="margin-bottom:6px"><span>位序规范</span></div>
+      <div class="seg" id="segSpec">
+        <button class="on">OpenUtau</button>
+        <button>原版 UTAU</button>
+        <button>倒算 cutoff</button>
+      </div>
+      <p class="hint">决定第 3/5 位怎么写、cutoff 从哪起算。OpenUtau 用第一项即可。</p>
+
+      <div class="field-h" style="margin:14px 0 6px"><span>句首衔接</span></div>
+      <div class="seg" id="segJoin">
+        <button class="on">官方公式</button>
+        <button>拉长 cutoff</button>
+        <button>音头前移</button>
+      </div>
+
+      <div style="height:14px"></div>
+      <div class="sw-row">
+        <div class="sw-txt">
+          <strong>同时生成 presamp.ini</strong>
+          <p>OpenUtau 的中文 CVVC 音素器只认音源目录里的这张表，缺了就一条衔接都不生成，而且不报错。</p>
+        </div>
+        <button class="sw on" id="swPresamp" aria-label="同时生成 presamp.ini"><i></i></button>
+      </div>
+    </div>
+
+    <button class="run" id="runBtn">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>
+      <span id="runLabel">生成 oto.ini</span>
+    </button>
+
+    <div class="glass card log" id="logCard" style="margin-top:12px">
+      <p class="ok">cv_oto.ini：1575 条（去重丢 175）</p>
+      <p class="ok">vc_oto.ini：2628 条（去重丢 470）</p>
+      <p>补句首条目 +160「- 音节」</p>
+      <p>auto_oto.ini：4363 条 → oto.ini</p>
+      <p>presamp.ini：韵母 23 / 声母 31</p>
+    </div>
+  </section>
+
+  <!-- ===== 视图：FRQ ===== -->
+  <section class="view" id="view-frq">
+    <div class="glass card empty">
+      <strong>FRQ</strong>
+      <p>RMVPE 推理尚未移植到 iOS。<br>需要 onnxruntime-objc 与模型转换，<br>Swift 侧只留了接口位置。</p>
+    </div>
+  </section>
+
+  <!-- ===== 视图：数据集 ===== -->
+  <section class="view" id="view-ds">
+    <div class="glass card empty">
+      <strong>数据集</strong>
+      <p>DiffSinger 数据集构建尚未移植。<br>依赖 numpy 的切片与静音检测，<br>需要先改写成 Accelerate 实现。</p>
+    </div>
+  </section>
+
+  <!-- ===== 视图：设置 ===== -->
+  <section class="view" id="view-set">
+    <div class="glass card">
+      <div class="card-h">
+        <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3"/><path d="M1 14h6M9 8h6M17 16h6"/></svg>
+        <h2>默认值</h2>
+      </div>
+      <div class="field">
+        <div class="field-h"><span>输出编码</span><span>影响 oto.ini</span></div>
+        <input value="UTF-8" spellcheck="false">
+      </div>
+      <div class="field">
+        <div class="field-h"><span>cover</span><span>y 覆盖 / m 追加</span></div>
+        <input value="y" spellcheck="false">
+      </div>
+    </div>
+  </section>
+</div>
+
+<nav class="glass tabbar">
+  <button class="on" data-view="oto">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M2 12h3l2-7 3 14 2-9 2 5h2l2-3h4"/></svg>
+    <span>OTO</span>
+  </button>
+  <button data-view="frq">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M12 3v18M6 8v8M18 6v12"/></svg>
+    <span>FRQ</span>
+  </button>
+  <button data-view="ds">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M12 3l9 5-9 5-9-5 9-5z"/><path d="M3 13l9 5 9-5"/></svg>
+    <span>数据集</span>
+  </button>
+  <button data-view="set">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M4 6h16M4 12h16M4 18h10"/><circle cx="9" cy="6" r="2" fill="currentColor"/><circle cx="15" cy="12" r="2" fill="currentColor"/><circle cx="7" cy="18" r="2" fill="currentColor"/></svg>
+    <span>设置</span>
+  </button>
+</nav>
+
+<script>
+  // 分段控件：单选取
+  document.querySelectorAll('.seg').forEach(function (seg) {
+    seg.addEventListener('click', function (e) {
+      var btn = e.target.closest('button');
+      if (!btn) return;
+      seg.querySelectorAll('button').forEach(function (b) { b.classList.remove('on'); });
+      btn.classList.add('on');
+    });
+  });
+
+  // 开关
+  document.querySelectorAll('.sw').forEach(function (sw) {
+    sw.addEventListener('click', function () { sw.classList.toggle('on'); });
+  });
+
+  // 选目录（演示）
+  var dirs = ['哈鲁鲁式中文CVVC', 'bainizh_2025.11.29/E3', 'F3_连单录音'];
+  var di = 0;
+  document.getElementById('picker').addEventListener('click', function () {
+    var el = document.getElementById('picker');
+    var name = document.getElementById('pickerName');
+    di = (di + 1) % dirs.length;
+    name.textContent = dirs[di];
+    el.classList.add('has');
+  });
+
+  // 运行（演示）
+  var btn = document.getElementById('runBtn');
+  var label = document.getElementById('runLabel');
+  var logCard = document.getElementById('logCard');
+  btn.addEventListener('click', function () {
+    if (btn.classList.contains('busy')) return;
+    btn.classList.add('busy');
+    logCard.classList.remove('show');
+    label.textContent = '生成中…';
+    var old = btn.querySelector('svg');
+    if (old) old.outerHTML = '<span class="spinner"></span>';
+    setTimeout(function () {
+      btn.classList.remove('busy');
+      label.textContent = '生成 oto.ini';
+      var sp = btn.querySelector('.spinner');
+      if (sp) sp.outerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>';
+      logCard.classList.add('show');
+    }, 1400);
+  });
+
+  // Tab 切换
+  document.querySelectorAll('.tabbar button').forEach(function (b) {
+    b.addEventListener('click', function () {
+      document.querySelectorAll('.tabbar button').forEach(function (x) { x.classList.remove('on'); });
+      b.classList.add('on');
+      document.querySelectorAll('.view').forEach(function (v) { v.classList.remove('on'); });
+      var target = document.getElementById('view-' + b.dataset.view);
+      if (target) target.classList.add('on');
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    });
+  });
+</script>
+</body>
+</html>

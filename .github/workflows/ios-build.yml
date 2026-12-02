@@ -1,0 +1,81 @@
+name: ios-build
+
+# 用 GitHub 的 macOS runner 验证 iOS 工程能否编译。
+# 不需要签名：CODE_SIGNING_ALLOWED=NO，只验编译是否通过、能否产出未签名 .app。
+#
+# 触发：推送到 ios/** 或手动 Run workflow。
+
+on:
+  push:
+    paths:
+      - 'ios/**'
+      - '.github/workflows/ios-build.yml'
+  pull_request:
+    paths:
+      - 'ios/**'
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 40
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 查看工具链版本
+        run: |
+          xcodebuild -version
+          swift --version
+
+      - name: 安装 XcodeGen
+        run: brew install xcodegen
+
+      - name: 生成 Xcode 工程
+        working-directory: ios/iOSApp
+        run: xcodegen generate
+
+      - name: 编译 SwiftPM 核心库
+        working-directory: ios
+        run: swift build -c release
+
+      - name: 编译 iOS App（不签名）
+        working-directory: ios/iOSApp
+        run: |
+          xcodebuild \
+            -project Tg2otoMobile.xcodeproj \
+            -scheme Tg2otoMobile \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            build
+
+      - name: 检查产物
+        working-directory: ios/iOSApp
+        run: |
+          APP=$(find build/Build/Products/Release-iphoneos -maxdepth 1 -name "*.app" | head -1)
+          echo "产物: $APP"
+          if [ -z "$APP" ]; then echo "没有找到 .app"; exit 1; fi
+          du -sh "$APP"
+          ls "$APP" | head -20
+
+      - name: 打包未签名 IPA
+        if: success()
+        working-directory: ios/iOSApp
+        run: |
+          APP=$(find build/Build/Products/Release-iphoneos -maxdepth 1 -name "*.app" | head -1)
+          mkdir -p Payload
+          cp -R "$APP" Payload/
+          zip -qry Tg2otoMobile-unsigned.ipa Payload
+          ls -lh Tg2otoMobile-unsigned.ipa
+
+      - uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: Tg2otoMobile-unsigned-ipa
+          path: ios/iOSApp/Tg2otoMobile-unsigned.ipa
+          if-no-files-found: warn
